@@ -10,9 +10,6 @@
 <meta name="claude:search" content="Dashboard that tracks daily smart meter installation verification counts for a team of ten people. Upload the consumer meter installation CSV to see date-wise counts per person, totals, grand total, target and gap. Looks like an animated KPI dashboard with tables and charts; similar to a team productivity tracker.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <style>
 :root{--bg:#f3f5fa;--card:#fff;--ink:#14182b;--mute:#6b7390;--line:#e3e7f2;--acc:#09367a;--acc2:#ff5716;--ok:#16a34a;--okbg:#dcfce7;--bad:#dc2626;--badbg:#fee2e2;--warn:#d97706;--warnbg:#fef3c7;--sh:0 6px 24px rgba(30,40,90,.08);
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
@@ -139,9 +136,6 @@ tr.off td:not(:last-child){opacity:.55}
     <span class="chip"><i class="dot" id="dot"></i><span id="sync">Connecting…</span></span>
     <button class="btn ghost" id="dl">Export CSV</button>
   </div>
-  <div id="firebaseAuth" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;width:100%;margin-top:8px">
-    <small id="fbUser" style="color:var(--mute)">Connecting automatically to shared Firebase storage…</small>
-  </div>
 </header>
 
 <div id="dash">
@@ -187,7 +181,7 @@ tr.off td:not(:last-child){opacity:.55}
 
 <div id="portal" hidden>
   <p><a class="btn ghost" href="#" style="text-decoration:none;display:inline-block">&larr; Back to dashboard</a></p>
-  <div class="card empty" id="deny" hidden><b>&#128274; Admin access only</b><br>Sign in with an authorized Firebase admin account to manage employees.</div>
+  <div class="card empty" id="deny" hidden><b>&#128274; Admin access only</b><br>Sign in to Claude with the admin account (owner or editor of this page) to manage employees.</div>
   <div class="card" id="admin" hidden>
   <h2>Admin panel <span class="chip" id="admstat"></span></h2>
   <div class="addrow">
@@ -203,19 +197,7 @@ tr.off td:not(:last-child){opacity:.55}
 
 <script>
 const DEF=[["Meet Khetani","khetani"],["Dhruv Chorvadi","chorwadi,chorvadi"],["Naimish Ramani","naimish"],["Kishan Shobhasna","kishanshobh"],["Devya Joshi","^devya"],["Isha Joshi","^isha"],["Shruti Mungra","mung"],["Hemanshi Sojitra","sojitra"],["Vishwa Fadadu","fadadu"],["Mahita Sanghani","sanghani,^mahita"]].map((x,i)=>({id:"e"+i,name:x[0],match:x[1],active:true}));
-// Paste the Web app config from Firebase Console > Project settings > Your apps.
-const firebaseConfig = {
-  apiKey: "AIzaSyBnrrkU5fGauKR_nnEB5AwN3o6kDF4fV5k",
-  authDomain: "edf-mi.firebaseapp.com",
-  projectId: "edf-mi",
-  storageBucket: "edf-mi.firebasestorage.app",
-  messagingSenderId: "718746164806",
-  appId: "1:718746164806:web:f7b12b90c6295c07823447",
-  measurementId: "G-ENRH4T11YR"
-};
-// Add the Firebase Authentication UID(s) allowed to upload and edit employees.
-const ADMIN_UIDS = ["xaMFD6DK7QUuSpTVqLyEFA9rKtE3"];
-let EMP=JSON.parse(JSON.stringify(DEF)),days={},db=null,docRef=null,setRef=null,auth=null,isAdmin=false,authDone=false,adminOpen=false,editing=null,armed=null,currentUser=null,daysUnsub=null,empUnsub=null;
+let EMP=JSON.parse(JSON.stringify(DEF)),days={},db=null,docRef=null,setRef=null,isAdmin=false,authDone=false,adminOpen=false,editing=null,armed=null;
 const SS={k:"count",d:-1},DS={k:"date",d:-1};
 const $=id=>document.getElementById(id);
 const fmt=n=>Number(n).toLocaleString("en-IN");
@@ -271,9 +253,7 @@ function trend(ks,tt,A){
 
 /* ---------- CSV ---------- */
 function handle(file){
- if(!file)return;
- if(!currentUser){alert("Firebase is still connecting. Please try again in a moment.");return}
- const bar=$("bar"),bf=$("barf");bar.style.display="block";bf.style.width="0";
+ if(!file)return;const bar=$("bar"),bf=$("barf");bar.style.display="block";bf.style.width="0";
  $("fileinfo").textContent="Reading "+file.name+"…";
  const found={};let rows=0,hit=0;const E=EMP.map(e=>[e.id,e.match]);
  Papa.parse(file,{header:true,skipEmptyLines:true,chunkSize:1<<20,
@@ -293,46 +273,25 @@ function setRange(m){const ks=Object.keys(days).sort();if(!ks.length)return;cons
  $("to").value=l;$("from").value=m==="last"?l:m==="7"?ks[Math.max(0,ks.length-7)]:ks[0];render()}
 
 /* ---------- storage ---------- */
-async function save(){
- if(!currentUser||!docRef){$("sync").textContent="Firebase is not connected yet";return}
- try{await docRef.set({days,updatedAt:Date.now(),updatedBy:currentUser.uid});$("sync").textContent="Saved to Firebase"}
- catch(e){console.error(e);$("sync").textContent="Firebase save failed: "+e.message}
-}
+async function save(){if(!docRef)return;
+ try{await docRef.set({days,updatedAt:Date.now()});$("sync").textContent="Saved & live"}catch(e){$("sync").textContent="Save failed – local only"}}
 async function saveEmp(){render();
- if(!setRef||!currentUser){$("sync").textContent="Firebase is not connected yet";return}
- try{await setRef.set({list:EMP,updatedAt:Date.now(),updatedBy:currentUser.uid});$("sync").textContent="Employees saved to Firebase"}
- catch(e){console.error(e);$("sync").textContent="Employee save failed: "+e.message}
-}
-function connectUser(user){
- currentUser=user||null;isAdmin=!!user;authDone=true;
- $("fbUser").textContent=user?"Connected automatically • Shared live data":"Connecting to Firebase automatically…";
- if(daysUnsub){daysUnsub();daysUnsub=null}if(empUnsub){empUnsub();empUnsub=null}
- docRef=null;setRef=null;
- if(!user){$("dot").className="dot";$("sync").textContent="Connecting to Firebase…";render();return}
- docRef=db.collection("tracker").doc("main");setRef=db.collection("settings").doc("employees");
- $("sync").textContent="Connecting to Firebase…";
- daysUnsub=docRef.onSnapshot(s=>{
-  $("dot").className="dot live";$("sync").textContent="Firebase live";
+ if(!setRef)return;
+ try{await setRef.set({list:EMP,updatedAt:Date.now()});$("sync").textContent="Saved & live"}catch(e){$("sync").textContent="Only admin can save changes"}}
+async function boot(){
+ try{db=await claude.use("db")}catch(e){db=null}
+ if(!db){$("sync").textContent="Local only (sign in to sync)";isAdmin=true;authDone=true;render();return}
+ docRef=db.doc("tracker/main");setRef=db.doc("settings/employees");
+ try{const u=await claude.use("user");isAdmin=u?!!(await u.canEdit()):false}catch(e){isAdmin=false}
+ authDone=true;
+ const t=setTimeout(()=>{if($("sync").textContent==="Connecting…")$("sync").textContent="Local only"},10000);
+ docRef.onSnapshot(s=>{clearTimeout(t);$("dot").className="dot live";$("sync").textContent="Live";
   if(s.exists){const d=s.data();if(d&&d.days){const first=!Object.keys(days).length;days=fixDays(JSON.parse(JSON.stringify(d.days)));if(first)setRange("last");else render()}}
- },e=>{$("sync").textContent="Firebase read error: "+e.message;console.error(e)});
- empUnsub=setRef.onSnapshot(s=>{if(s.exists){const d=s.data();if(d&&Array.isArray(d.list))EMP=JSON.parse(JSON.stringify(d.list))}render()},e=>console.error(e));
+ },()=>{$("sync").textContent="Local only"});
+ setRef.onSnapshot(s=>{if(s.exists){const d=s.data();if(d&&Array.isArray(d.list))EMP=JSON.parse(JSON.stringify(d.list))}render()},()=>{});
  render();
 }
-async function boot(){
- try{
-  if(firebaseConfig.apiKey==="YOUR_API_KEY"||firebaseConfig.projectId==="YOUR_PROJECT_ID")throw new Error("Add your Firebase web app config in firebaseConfig first.");
-  firebase.initializeApp(firebaseConfig);auth=firebase.auth();db=firebase.firestore();
-  auth.onAuthStateChanged(user=>{
-   if(user){connectUser(user);return}
-   $("sync").textContent="Starting anonymous Firebase session…";
-   auth.signInAnonymously().catch(e=>{
-    $("sync").textContent="Anonymous sign-in failed: "+e.message;
-    $("fbUser").textContent="Enable Anonymous sign-in in Firebase Console.";
-    console.error(e);
-   });
-  });
- }catch(e){$("sync").textContent=e.message;$("fbUser").textContent="Firebase setup is not complete.";authDone=true;render();console.error(e)}
-}
+
 /* ---------- admin panel (CRUD) ---------- */
 function renderAdmin(){
  const ad=location.hash==="#admin";
@@ -374,7 +333,8 @@ document.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>setRange(b.datase
 $("dl").onclick=async()=>{
  const ks=range(),A=act();let c="Date,"+A.map(e=>'"'+e.name.replace(/"/g,'""')+'"').join(",")+",Total\n";
  ks.forEach(k=>{const v=A.map(e=>days[k][e.id]||0);c+=k+","+v.join(",")+","+v.reduce((a,b)=>a+b,0)+"\n"});
- const a=document.createElement("a");a.href="data:text/csv;charset=utf-8,"+encodeURIComponent(c);a.download="daily-meter-count.csv";a.click();
+ try{const d=await claude.use("downloads");if(!d)throw 0;await d.save({filename:"daily-meter-count.csv",data:new Blob([c],{type:"text/csv"})})}
+ catch(e){const a=document.createElement("a");a.href="data:text/csv;charset=utf-8,"+encodeURIComponent(c);a.download="daily-meter-count.csv";a.click()}
 };
 document.addEventListener("click",e=>{const t=e.target.closest("th.s");if(!t)return;
  const S=t.closest("#sum")?SS:DS,k=t.dataset.k;
